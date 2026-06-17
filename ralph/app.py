@@ -1,8 +1,16 @@
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
 
+from ralph.configs import (
+    ConfigCreate,
+    create_config,
+    delete_config,
+    get_config,
+    list_configs,
+    update_config,
+)
 from ralph.database import initialize_database
 from ralph.home import initialize_ralph_home
 
@@ -76,6 +84,34 @@ def create_app() -> FastAPI:
     @app.get("/", response_class=HTMLResponse)
     async def root() -> str:
         return INDEX_HTML
+
+    @app.post("/api/configs", status_code=201)
+    async def create_loop_config(request: ConfigCreate):
+        return create_config(app.state.ralph_home, app.state.ralph_db, request)
+
+    @app.get("/api/configs")
+    async def list_loop_configs():
+        return list_configs(app.state.ralph_db)
+
+    @app.get("/api/configs/{config_id}")
+    async def get_loop_config(config_id: str):
+        config = get_config(app.state.ralph_db, config_id)
+        if config is None:
+            raise HTTPException(status_code=404, detail="Config not found")
+        return config
+
+    @app.put("/api/configs/{config_id}")
+    async def update_loop_config(config_id: str, request: ConfigCreate):
+        config = update_config(app.state.ralph_home, app.state.ralph_db, config_id, request)
+        if config is None:
+            raise HTTPException(status_code=404, detail="Config not found")
+        return config
+
+    @app.delete("/api/configs/{config_id}", status_code=204)
+    async def delete_loop_config(config_id: str):
+        deleted = delete_config(app.state.ralph_home, app.state.ralph_db, config_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Config not found")
 
     return app
 
