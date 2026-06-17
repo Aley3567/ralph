@@ -1,8 +1,8 @@
 from contextlib import asynccontextmanager
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 from ralph.configs import (
     ConfigCreate,
@@ -15,7 +15,12 @@ from ralph.configs import (
 )
 from ralph.database import initialize_database
 from ralph.home import initialize_ralph_home
-from ralph.results import list_results
+from ralph.results import (
+    export_results_markdown,
+    export_results_payload,
+    list_results,
+    summarize_results,
+)
 from ralph.template_service import (
     PresetTemplateError,
     TemplateUpdate,
@@ -105,8 +110,21 @@ def create_app() -> FastAPI:
         return create_config(app.state.ralph_home, app.state.ralph_db, request)
 
     @app.get("/api/configs")
-    async def list_loop_configs():
-        return list_configs(app.state.ralph_db)
+    async def list_loop_configs(
+        status: Optional[str] = None,
+        template_id: Optional[str] = None,
+        from_date: Optional[str] = Query(default=None, alias="from"),
+        to_date: Optional[str] = Query(default=None, alias="to"),
+        q: Optional[str] = None,
+    ):
+        return list_configs(
+            app.state.ralph_db,
+            status=status,
+            template_id=template_id,
+            from_date=from_date,
+            to_date=to_date,
+            q=q,
+        )
 
     @app.get("/api/templates")
     async def list_loop_templates():
@@ -159,6 +177,36 @@ def create_app() -> FastAPI:
         return create_config_from_template(
             app.state.ralph_home, app.state.ralph_db, template
         )
+
+    @app.get("/api/configs/{config_id}/stats")
+    async def get_loop_stats(config_id: str):
+        config = get_config(app.state.ralph_db, config_id)
+        if config is None:
+            raise HTTPException(status_code=404, detail="Config not found")
+        return summarize_results(app.state.ralph_home, app.state.ralph_db, config_id)
+
+    @app.get("/api/configs/{config_id}/export")
+    async def export_loop_results(config_id: str, format: str = "json"):
+        config = get_config(app.state.ralph_db, config_id)
+        if config is None:
+            raise HTTPException(status_code=404, detail="Config not found")
+
+        if format == "json":
+            return JSONResponse(
+                export_results_payload(app.state.ralph_home, app.state.ralph_db, config),
+                headers={
+                    "Content-Disposition": f'attachment; filename="ralph-{config_id}-results.json"'
+                },
+            )
+        if format == "markdown":
+            return Response(
+                export_results_markdown(app.state.ralph_home, app.state.ralph_db, config),
+                media_type="text/markdown",
+                headers={
+                    "Content-Disposition": f'attachment; filename="ralph-{config_id}-results.md"'
+                },
+            )
+        raise HTTPException(status_code=400, detail="Unsupported export format")
 
     @app.get("/api/configs/{config_id}")
     async def get_loop_config(config_id: str):
