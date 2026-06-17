@@ -17,6 +17,20 @@ type LoopConfig = {
   updated_at: string;
 };
 
+type Template = {
+  id: string;
+  name: string;
+  description: string;
+  prompt: string;
+  max_iterations: number;
+  termination_condition: string | null;
+  working_directory: string;
+  is_template: boolean;
+  is_preset: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
 const baseConfig = (overrides: Partial<LoopConfig> = {}): LoopConfig => ({
   id: "config-1",
   name: "Code review loop",
@@ -32,6 +46,21 @@ const baseConfig = (overrides: Partial<LoopConfig> = {}): LoopConfig => ({
   ...overrides,
 });
 
+const baseTemplate = (overrides: Partial<Template> = {}): Template => ({
+  id: "template-1",
+  name: "Code Quality Check",
+  description: "Run linting, tests, and security checks.",
+  prompt: "Run lint, tests, and security checks.",
+  max_iterations: 3,
+  termination_condition: null,
+  working_directory: "/tmp/project",
+  is_template: true,
+  is_preset: true,
+  created_at: "2026-06-18T00:00:00Z",
+  updated_at: "2026-06-18T00:00:00Z",
+  ...overrides,
+});
+
 function response(body: unknown, status = 200) {
   return Promise.resolve(
     new Response(body === null ? null : JSON.stringify(body), {
@@ -41,7 +70,7 @@ function response(body: unknown, status = 200) {
   );
 }
 
-function installFetch(configs: LoopConfig[]) {
+function installFetch(configs: LoopConfig[], templates: Template[] = [baseTemplate()]) {
   const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? "GET";
@@ -61,6 +90,40 @@ function installFetch(configs: LoopConfig[]) {
       });
       configs.push(created);
       return response(created, 201);
+    }
+
+    if (url === "/api/templates" && method === "GET") {
+      return response(templates);
+    }
+
+    if (url === "/api/configs/from-template/template-1" && method === "POST") {
+      const created = baseConfig({
+        id: "config-from-template",
+        name: templates[0].name,
+        prompt: templates[0].prompt,
+        max_iterations: templates[0].max_iterations,
+        termination_condition: templates[0].termination_condition,
+        working_directory: templates[0].working_directory,
+        template_id: templates[0].id,
+      });
+      configs.push(created);
+      return response(created, 201);
+    }
+
+    if (url === "/api/templates/template-1/clone" && method === "POST") {
+      const clone = baseTemplate({
+        id: "template-copy",
+        name: "Code Quality Check (Copy)",
+        is_preset: false,
+      });
+      templates.push(clone);
+      return response(clone, 201);
+    }
+
+    if (url === "/api/templates/user-template" && method === "DELETE") {
+      const index = templates.findIndex((template) => template.id === "user-template");
+      templates.splice(index, 1);
+      return response(null, 204);
     }
 
     if (url === "/api/configs/config-1" && method === "PUT") {
@@ -171,5 +234,48 @@ describe("App", () => {
     );
     expect(wrapper.text()).not.toContain("Code review loop");
     expect(wrapper.text()).toContain("No loop configs yet.");
+  });
+
+  it("lists templates and supports use, clone, and delete actions", async () => {
+    const templates = [
+      baseTemplate(),
+      baseTemplate({
+        id: "user-template",
+        name: "Custom review",
+        description: "Team-specific checks.",
+        is_preset: false,
+      }),
+    ];
+    const fetchMock = installFetch([], templates);
+    const wrapper = mount(App);
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("Code Quality Check");
+    expect(wrapper.text()).toContain("Run linting, tests, and security checks.");
+    expect(wrapper.text()).toContain("Preset");
+    expect(wrapper.text()).toContain("Custom review");
+
+    await wrapper.get('[data-test="use-template-1"]').trigger("click");
+    await flushPromises();
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/configs/from-template/template-1",
+      expect.objectContaining({ method: "POST" }),
+    );
+    expect(wrapper.text()).toContain("0 / 3");
+
+    await wrapper.get('[data-test="clone-template-1"]').trigger("click");
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("Code Quality Check (Copy)");
+
+    await wrapper.get('[data-test="delete-user-template"]').trigger("click");
+    await flushPromises();
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/templates/user-template",
+      expect.objectContaining({ method: "DELETE" }),
+    );
+    expect(wrapper.text()).not.toContain("Custom review");
   });
 });

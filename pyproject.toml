@@ -25,7 +25,7 @@ dev = [
 testpaths = ["tests"]
 
 [tool.setuptools.package-data]
-ralph = ["schemas/*.json"]
+ralph = ["schemas/*.json", "preset_templates/*.json"]
 
 [tool.setuptools.packages.find]
 include = ["ralph*"]

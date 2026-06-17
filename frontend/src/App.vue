@@ -23,10 +23,27 @@ type ConfigRequest = {
   working_directory: string;
 };
 
+type LoopTemplate = {
+  id: string;
+  name: string;
+  description: string;
+  prompt: string;
+  max_iterations: number;
+  termination_condition: string | null;
+  working_directory: string;
+  is_template: boolean;
+  is_preset: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
 const configs = ref<LoopConfig[]>([]);
+const templates = ref<LoopTemplate[]>([]);
 const loading = ref(true);
+const templatesLoading = ref(true);
 const saving = ref(false);
 const deletingId = ref<string | null>(null);
+const templateActionId = ref<string | null>(null);
 const editingId = ref<string | null>(null);
 const errorMessage = ref("");
 
@@ -42,8 +59,12 @@ const formTitle = computed(() => (editingId.value ? "Edit loop config" : "Create
 const submitLabel = computed(() => (editingId.value ? "Save changes" : "Create config"));
 
 onMounted(() => {
-  void loadConfigs();
+  void refreshAll();
 });
+
+async function refreshAll() {
+  await Promise.all([loadConfigs(), loadTemplates()]);
+}
 
 async function loadConfigs() {
   loading.value = true;
@@ -59,6 +80,23 @@ async function loadConfigs() {
     errorMessage.value = error instanceof Error ? error.message : "Unable to load loop configs.";
   } finally {
     loading.value = false;
+  }
+}
+
+async function loadTemplates() {
+  templatesLoading.value = true;
+  errorMessage.value = "";
+
+  try {
+    const response = await fetch("/api/templates");
+    if (!response.ok) {
+      throw new Error("Unable to load templates.");
+    }
+    templates.value = await response.json();
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : "Unable to load templates.";
+  } finally {
+    templatesLoading.value = false;
   }
 }
 
@@ -98,6 +136,58 @@ async function submitConfig() {
     errorMessage.value = error instanceof Error ? error.message : "Unable to save loop config.";
   } finally {
     saving.value = false;
+  }
+}
+
+async function useTemplate(template: LoopTemplate) {
+  templateActionId.value = `use:${template.id}`;
+  errorMessage.value = "";
+
+  try {
+    const response = await fetch(`/api/configs/from-template/${template.id}`, { method: "POST" });
+    if (!response.ok) {
+      throw new Error("Unable to create config from template.");
+    }
+    configs.value.push((await response.json()) as LoopConfig);
+  } catch (error) {
+    errorMessage.value =
+      error instanceof Error ? error.message : "Unable to create config from template.";
+  } finally {
+    templateActionId.value = null;
+  }
+}
+
+async function cloneTemplate(template: LoopTemplate) {
+  templateActionId.value = `clone:${template.id}`;
+  errorMessage.value = "";
+
+  try {
+    const response = await fetch(`/api/templates/${template.id}/clone`, { method: "POST" });
+    if (!response.ok) {
+      throw new Error("Unable to clone template.");
+    }
+    templates.value.push((await response.json()) as LoopTemplate);
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : "Unable to clone template.";
+  } finally {
+    templateActionId.value = null;
+  }
+}
+
+async function deleteTemplate(template: LoopTemplate) {
+  templateActionId.value = `delete:${template.id}`;
+  errorMessage.value = "";
+
+  try {
+    const response = await fetch(`/api/templates/${template.id}`, { method: "DELETE" });
+    if (!response.ok) {
+      throw new Error("Unable to delete template.");
+    }
+    templates.value = templates.value.filter((item) => item.id !== template.id);
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : "Unable to delete template.";
+  } finally {
+    templateActionId.value = null;
   }
 }
 
@@ -147,7 +237,7 @@ function resetForm() {
         <p class="eyebrow">Ralph</p>
         <h1>Claude loop dashboard</h1>
       </div>
-      <button class="secondary-button" type="button" @click="loadConfigs">Refresh</button>
+      <button class="secondary-button" type="button" @click="refreshAll">Refresh</button>
     </header>
 
     <p v-if="errorMessage" class="error" role="alert">{{ errorMessage }}</p>
@@ -246,6 +336,74 @@ function resetForm() {
           </table>
         </div>
       </section>
+
+      <section class="templates-panel" aria-labelledby="templates-heading">
+        <div class="section-header">
+          <div>
+            <p class="section-kicker">Templates</p>
+            <h2 id="templates-heading">Template library</h2>
+          </div>
+          <span class="count">{{ templates.length }}</span>
+        </div>
+
+        <p v-if="templatesLoading" class="muted">Loading templates...</p>
+        <p v-else-if="templates.length === 0" class="empty">No templates yet.</p>
+
+        <div v-else class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Template</th>
+                <th scope="col">Iterations</th>
+                <th scope="col">Working directory</th>
+                <th scope="col">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="template in templates" :key="template.id">
+                <td>
+                  <div class="template-title">
+                    <strong>{{ template.name }}</strong>
+                    <span v-if="template.is_preset" class="preset-badge">Preset</span>
+                  </div>
+                  <span>{{ template.description }}</span>
+                </td>
+                <td>{{ template.max_iterations }}</td>
+                <td class="path">{{ template.working_directory }}</td>
+                <td class="actions">
+                  <button
+                    class="ghost-button"
+                    type="button"
+                    :data-test="`use-${template.id}`"
+                    :disabled="templateActionId === `use:${template.id}`"
+                    @click="useTemplate(template)"
+                  >
+                    {{ templateActionId === `use:${template.id}` ? "Using..." : "Use" }}
+                  </button>
+                  <button
+                    class="ghost-button"
+                    type="button"
+                    :data-test="`clone-${template.id}`"
+                    :disabled="templateActionId === `clone:${template.id}`"
+                    @click="cloneTemplate(template)"
+                  >
+                    {{ templateActionId === `clone:${template.id}` ? "Cloning..." : "Clone" }}
+                  </button>
+                  <button
+                    class="danger-button"
+                    type="button"
+                    :data-test="`delete-${template.id}`"
+                    :disabled="template.is_preset || templateActionId === `delete:${template.id}`"
+                    @click="deleteTemplate(template)"
+                  >
+                    {{ templateActionId === `delete:${template.id}` ? "Deleting..." : "Delete" }}
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
     </section>
   </main>
 </template>
@@ -313,7 +471,8 @@ h2 {
 }
 
 .editor,
-.dashboard {
+.dashboard,
+.templates-panel {
   border: 1px solid #d8ddd4;
   border-radius: 8px;
   background: #ffffff;
@@ -326,9 +485,14 @@ h2 {
   padding: 20px;
 }
 
-.dashboard {
+.dashboard,
+.templates-panel {
   min-width: 0;
   padding: 20px;
+}
+
+.templates-panel {
+  grid-column: 1 / -1;
 }
 
 .section-header {
@@ -481,6 +645,23 @@ td span {
   color: #17416b;
   font-weight: 800;
   background: #e8f1fb;
+}
+
+.template-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.preset-badge {
+  display: inline-block;
+  margin: 0;
+  border-radius: 999px;
+  padding: 3px 8px;
+  color: #245a45;
+  font-size: 0.74rem;
+  font-weight: 900;
+  background: #e9f3ed;
 }
 
 .path {

@@ -1,0 +1,11 @@
+{
+  "id": "preset-generic-automation",
+  "name": "Generic Automation",
+  "description": "A minimal reusable loop for general automation tasks.",
+  "prompt": "Complete the requested task, report what changed, and identify any blocker before the next iteration.",
+  "max_iterations": 3,
+  "termination_condition": null,
+  "working_directory": null,
+  "is_template": true,
+  "is_preset": true
+}
