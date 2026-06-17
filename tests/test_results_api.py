@@ -150,3 +150,128 @@ def test_get_config_results_filters_by_since_timestamp(tmp_path, monkeypatch):
 
     assert response.status_code == 200
     assert response.json() == [after]
+
+
+def test_get_config_stats_counts_results_and_duration(tmp_path, monkeypatch):
+    home = tmp_path / "ralph-home"
+    workdir = tmp_path / "project"
+    workdir.mkdir()
+    monkeypatch.setenv("RALPH_HOME", str(home))
+
+    app = create_app()
+    with TestClient(app) as client:
+        config = client.post("/api/configs", json=valid_config_request(workdir)).json()
+        write_result(
+            home,
+            config["id"],
+            run_id="550e8400-e29b-41d4-a716-446655440001",
+            iteration=1,
+            started_at="2026-06-18T09:00:00Z",
+            completed_at="2026-06-18T09:00:05Z",
+        )
+        write_result(
+            home,
+            config["id"],
+            run_id="550e8400-e29b-41d4-a716-446655440001",
+            iteration=2,
+            result="Tests failed.",
+            status="error",
+            started_at="2026-06-18T09:01:00Z",
+            completed_at="2026-06-18T09:01:15Z",
+        )
+
+        response = client.get(f"/api/configs/{config['id']}/stats")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "total_iterations": 2,
+        "success_count": 1,
+        "failure_count": 1,
+        "total_duration_seconds": 20,
+        "average_duration_seconds": 10,
+    }
+
+
+def test_get_config_stats_returns_zeroes_for_empty_results(tmp_path, monkeypatch):
+    home = tmp_path / "ralph-home"
+    workdir = tmp_path / "project"
+    workdir.mkdir()
+    monkeypatch.setenv("RALPH_HOME", str(home))
+
+    app = create_app()
+    with TestClient(app) as client:
+        config = client.post("/api/configs", json=valid_config_request(workdir)).json()
+
+        response = client.get(f"/api/configs/{config['id']}/stats")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "total_iterations": 0,
+        "success_count": 0,
+        "failure_count": 0,
+        "total_duration_seconds": 0,
+        "average_duration_seconds": 0,
+    }
+
+
+def test_export_config_results_as_json_download(tmp_path, monkeypatch):
+    home = tmp_path / "ralph-home"
+    workdir = tmp_path / "project"
+    workdir.mkdir()
+    monkeypatch.setenv("RALPH_HOME", str(home))
+
+    app = create_app()
+    with TestClient(app) as client:
+        config = client.post("/api/configs", json=valid_config_request(workdir)).json()
+        result = write_result(home, config["id"])
+
+        response = client.get(f"/api/configs/{config['id']}/export", params={"format": "json"})
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/json"
+    assert response.headers["content-disposition"].startswith(
+        f'attachment; filename="ralph-{config["id"]}-results.json"'
+    )
+    assert response.json() == {
+        "config": config,
+        "stats": {
+            "total_iterations": 1,
+            "success_count": 1,
+            "failure_count": 0,
+            "total_duration_seconds": 5,
+            "average_duration_seconds": 5,
+        },
+        "results": [result],
+    }
+
+
+def test_export_config_results_as_markdown_download(tmp_path, monkeypatch):
+    home = tmp_path / "ralph-home"
+    workdir = tmp_path / "project"
+    workdir.mkdir()
+    monkeypatch.setenv("RALPH_HOME", str(home))
+
+    app = create_app()
+    with TestClient(app) as client:
+        config = client.post("/api/configs", json=valid_config_request(workdir)).json()
+        write_result(home, config["id"])
+
+        response = client.get(
+            f"/api/configs/{config['id']}/export",
+            params={"format": "markdown"},
+        )
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/markdown")
+    assert response.headers["content-disposition"].startswith(
+        f'attachment; filename="ralph-{config["id"]}-results.md"'
+    )
+    body = response.text
+    assert body.startswith("# Ralph Results: Code review loop")
+    assert "## Config Summary" in body
+    assert "| Status | pending |" in body
+    assert "## Iteration Table" in body
+    assert "| Run ID | Iteration | Status | Duration | Completed At |" in body
+    assert "## Results" in body
+    assert "### 550e8400-e29b-41d4-a716-446655440001 / Iteration 1" in body
+    assert "All tests passed." in body

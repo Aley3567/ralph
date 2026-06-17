@@ -69,6 +69,13 @@ const form = reactive({
   termination_condition: "",
   working_directory: "",
 });
+const configFilters = reactive({
+  status: "",
+  template_id: "",
+  from: "",
+  to: "",
+  q: "",
+});
 let resultPollTimer: ReturnType<typeof setInterval> | null = null;
 
 const formTitle = computed(() => (editingId.value ? "Edit loop config" : "Create loop config"));
@@ -76,6 +83,32 @@ const submitLabel = computed(() => (editingId.value ? "Save changes" : "Create c
 const selectedConfig = computed(
   () => configs.value.find((config) => config.id === selectedConfigId.value) ?? null,
 );
+const groupedResults = computed(() => {
+  const groups = new Map<string, LoopResult[]>();
+  for (const result of results.value) {
+    const group = groups.get(result.run_id) ?? [];
+    group.push(result);
+    groups.set(result.run_id, group);
+  }
+  return Array.from(groups.entries()).map(([runId, runResults]) => ({
+    runId,
+    results: runResults,
+  }));
+});
+const resultStats = computed(() => {
+  const totalIterations = results.value.length;
+  const totalDurationSeconds = results.value.reduce(
+    (total, result) => total + durationSeconds(result),
+    0,
+  );
+  return {
+    totalIterations,
+    successCount: results.value.filter((result) => result.status === "success").length,
+    failureCount: results.value.filter((result) => result.status !== "success").length,
+    totalDurationSeconds,
+    averageDurationSeconds: totalIterations === 0 ? 0 : totalDurationSeconds / totalIterations,
+  };
+});
 
 onMounted(() => {
   void refreshAll();
@@ -93,7 +126,7 @@ async function loadConfigs() {
   errorMessage.value = "";
 
   try {
-    const response = await fetch("/api/configs");
+    const response = await fetch(configListUrl());
     if (!response.ok) {
       throw new Error("Unable to load loop configs.");
     }
@@ -311,10 +344,45 @@ function resetForm() {
 }
 
 function formatDuration(result: LoopResult) {
+  return formatSeconds(durationSeconds(result));
+}
+
+function formatSeconds(seconds: number) {
+  return `${Math.round(seconds)}s`;
+}
+
+function durationSeconds(result: LoopResult) {
   const started = new Date(result.started_at).getTime();
   const completed = new Date(result.completed_at).getTime();
-  const seconds = Math.max(0, Math.round((completed - started) / 1000));
-  return `${seconds}s`;
+  return Math.max(0, Math.round((completed - started) / 1000));
+}
+
+function configListUrl() {
+  const params = new URLSearchParams();
+  if (configFilters.status) {
+    params.set("status", configFilters.status);
+  }
+  if (configFilters.template_id) {
+    params.set("template_id", configFilters.template_id);
+  }
+  if (configFilters.from) {
+    params.set("from", configFilters.from);
+  }
+  if (configFilters.to) {
+    params.set("to", configFilters.to);
+  }
+  if (configFilters.q.trim()) {
+    params.set("q", configFilters.q.trim());
+  }
+  const query = params.toString();
+  return query ? `/api/configs?${query}` : "/api/configs";
+}
+
+function exportHref(format: "json" | "markdown") {
+  if (selectedConfigId.value === null) {
+    return "#";
+  }
+  return `/api/configs/${selectedConfigId.value}/export?format=${format}`;
 }
 
 function syncResultPolling() {
@@ -402,6 +470,49 @@ function stopResultPolling() {
           <span class="count">{{ configs.length }}</span>
         </div>
 
+        <div class="filter-bar" aria-label="Config filters">
+          <div>
+            <label for="config-status-filter">Status</label>
+            <select id="config-status-filter" v-model="configFilters.status">
+              <option value="">All</option>
+              <option value="pending">Pending</option>
+              <option value="running">Running</option>
+              <option value="paused">Paused</option>
+              <option value="completed">Completed</option>
+              <option value="failed">Failed</option>
+            </select>
+          </div>
+          <div>
+            <label for="config-template-filter">Template</label>
+            <select id="config-template-filter" v-model="configFilters.template_id">
+              <option value="">All</option>
+              <option v-for="template in templates" :key="template.id" :value="template.id">
+                {{ template.name }}
+              </option>
+            </select>
+          </div>
+          <div>
+            <label for="config-from-filter">From</label>
+            <input id="config-from-filter" v-model="configFilters.from" type="date" />
+          </div>
+          <div>
+            <label for="config-to-filter">To</label>
+            <input id="config-to-filter" v-model="configFilters.to" type="date" />
+          </div>
+          <div>
+            <label for="config-search-filter">Search</label>
+            <input id="config-search-filter" v-model="configFilters.q" type="search" />
+          </div>
+          <button
+            class="secondary-button"
+            type="button"
+            data-test="apply-config-filters"
+            @click="loadConfigs"
+          >
+            Apply
+          </button>
+        </div>
+
         <p v-if="loading" class="muted">Loading loop configs...</p>
         <p v-else-if="configs.length === 0" class="empty">No loop configs yet.</p>
 
@@ -468,18 +579,69 @@ function stopResultPolling() {
             </span>
           </div>
 
+          <div class="detail-actions">
+            <a
+              class="ghost-link"
+              :href="exportHref('json')"
+              :download="`ralph-${selectedConfig.id}-results.json`"
+              :data-test="`export-json-${selectedConfig.id}`"
+            >
+              Export JSON
+            </a>
+            <a
+              class="ghost-link"
+              :href="exportHref('markdown')"
+              :download="`ralph-${selectedConfig.id}-results.md`"
+              :data-test="`export-markdown-${selectedConfig.id}`"
+            >
+              Export Markdown
+            </a>
+          </div>
+
           <p v-if="loadingResults" class="muted">Loading loop results...</p>
           <p v-else-if="results.length === 0" class="empty">No results yet.</p>
 
-          <div v-else class="result-list">
-            <article v-for="result in results" :key="`${result.run_id}-${result.iteration}`" class="result-card">
-              <div class="result-card-header">
-                <strong>Iteration {{ result.iteration }}</strong>
-                <span class="status">{{ result.status }}</span>
-                <span class="duration">{{ formatDuration(result) }}</span>
+          <div v-else>
+            <dl class="stats-grid">
+              <div>
+                <dt>Total iterations</dt>
+                <dd>{{ resultStats.totalIterations }}</dd>
               </div>
-              <p>{{ result.result }}</p>
-            </article>
+              <div>
+                <dt>Success</dt>
+                <dd>{{ resultStats.successCount }}</dd>
+              </div>
+              <div>
+                <dt>Failures</dt>
+                <dd>{{ resultStats.failureCount }}</dd>
+              </div>
+              <div>
+                <dt>Total duration</dt>
+                <dd>{{ formatSeconds(resultStats.totalDurationSeconds) }}</dd>
+              </div>
+              <div>
+                <dt>Average time</dt>
+                <dd>{{ formatSeconds(resultStats.averageDurationSeconds) }}</dd>
+              </div>
+            </dl>
+
+            <div class="result-list">
+              <section v-for="group in groupedResults" :key="group.runId" class="result-run">
+                <h3>Run {{ group.runId }}</h3>
+                <article
+                  v-for="result in group.results"
+                  :key="`${result.run_id}-${result.iteration}`"
+                  class="result-card"
+                >
+                  <div class="result-card-header">
+                    <strong>Iteration {{ result.iteration }}</strong>
+                    <span class="status">{{ result.status }}</span>
+                    <span class="duration">{{ formatDuration(result) }}</span>
+                  </div>
+                  <p>{{ result.result }}</p>
+                </article>
+              </section>
+            </div>
           </div>
         </section>
       </section>
@@ -657,6 +819,7 @@ label {
 }
 
 input,
+select,
 textarea {
   width: 100%;
   border: 1px solid #ccd5dd;
@@ -672,6 +835,7 @@ textarea {
 }
 
 input:focus,
+select:focus,
 textarea:focus,
 button:focus-visible {
   outline: 3px solid rgba(59, 130, 246, 0.24);
@@ -689,6 +853,23 @@ button:focus-visible {
   min-width: 0;
 }
 
+.filter-bar {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(110px, 1fr)) auto;
+  gap: 10px;
+  align-items: end;
+  margin: 14px 0 16px;
+}
+
+.filter-bar > div {
+  min-width: 0;
+}
+
+.filter-bar label {
+  display: block;
+  margin-bottom: 6px;
+}
+
 button {
   min-height: 38px;
   border: 1px solid transparent;
@@ -697,6 +878,20 @@ button {
   font: inherit;
   font-weight: 800;
   cursor: pointer;
+}
+
+.ghost-link {
+  display: inline-flex;
+  min-height: 38px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #cfd8df;
+  border-radius: 6px;
+  padding: 0 14px;
+  color: #24313a;
+  font-weight: 800;
+  text-decoration: none;
+  background: #ffffff;
 }
 
 button:disabled {
@@ -767,9 +962,55 @@ button:disabled {
   background: #e9f3ed;
 }
 
+.detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0 16px;
+}
+
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(110px, 1fr));
+  gap: 10px;
+  margin: 0 0 16px;
+}
+
+.stats-grid > div {
+  border: 1px solid #edf0ec;
+  border-radius: 6px;
+  padding: 10px;
+  background: #fbfcfd;
+}
+
+.stats-grid dt {
+  color: #5e6c75;
+  font-size: 0.78rem;
+  font-weight: 800;
+}
+
+.stats-grid dd {
+  margin: 4px 0 0;
+  color: #172026;
+  font-size: 1.1rem;
+  font-weight: 900;
+}
+
 .result-list {
   display: grid;
   gap: 12px;
+}
+
+.result-run {
+  display: grid;
+  gap: 10px;
+}
+
+.result-run h3 {
+  margin: 0;
+  color: #3f4b53;
+  font-size: 0.92rem;
+  letter-spacing: 0;
 }
 
 .result-card {
@@ -896,6 +1137,11 @@ td span {
 
   table {
     min-width: 760px;
+  }
+
+  .filter-bar,
+  .stats-grid {
+    grid-template-columns: 1fr;
   }
 }
 </style>

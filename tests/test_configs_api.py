@@ -84,6 +84,73 @@ def test_list_configs_returns_created_configs(tmp_path, monkeypatch):
     assert {config["name"] for config in configs} == {"First loop", "Second loop"}
 
 
+def test_list_configs_filters_by_status_template_date_range_and_search(tmp_path, monkeypatch):
+    home = tmp_path / "ralph-home"
+    workdir = tmp_path / "project"
+    workdir.mkdir()
+    monkeypatch.setenv("RALPH_HOME", str(home))
+
+    app = create_app()
+    with TestClient(app) as client:
+        first = client.post(
+            "/api/configs",
+            json=valid_config_request(workdir, name="Release loop"),
+        ).json()
+        second = client.post(
+            "/api/configs",
+            json={
+                **valid_config_request(workdir, name="Nightly check"),
+                "prompt": "Run nightly regressions.",
+            },
+        ).json()
+
+        with sqlite3.connect(home / "ralph.db") as connection:
+            first_payload = {
+                **first,
+                "status": "completed",
+                "template_id": "template-release",
+                "created_at": "2026-06-10T10:00:00Z",
+                "updated_at": "2026-06-10T10:30:00Z",
+            }
+            second_payload = {
+                **second,
+                "status": "running",
+                "template_id": "template-nightly",
+                "created_at": "2026-06-12T10:00:00Z",
+                "updated_at": "2026-06-12T10:30:00Z",
+            }
+            for payload in (first_payload, second_payload):
+                connection.execute(
+                    """
+                    update configs
+                    set status = ?, config_json = ?, created_at = ?, updated_at = ?
+                    where id = ?
+                    """,
+                    (
+                        payload["status"],
+                        json.dumps(payload, sort_keys=True),
+                        payload["created_at"],
+                        payload["updated_at"],
+                        payload["id"],
+                    ),
+                )
+            connection.commit()
+
+        response = client.get(
+            "/api/configs",
+            params={
+                "status": "completed",
+                "template_id": "template-release",
+                "from": "2026-06-10",
+                "to": "2026-06-11",
+                "q": "release",
+            },
+        )
+
+    assert response.status_code == 200
+    assert response.json() == [first_payload]
+
+
 def test_get_config_returns_created_config(tmp_path, monkeypatch):
     home = tmp_path / "ralph-home"
     workdir = tmp_path / "project"

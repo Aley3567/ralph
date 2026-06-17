@@ -104,7 +104,7 @@ function installFetch(
     const url = String(input);
     const method = init?.method ?? "GET";
 
-    if (url === "/api/configs" && method === "GET") {
+    if ((url === "/api/configs" || url.startsWith("/api/configs?")) && method === "GET") {
       return response(configs);
     }
 
@@ -289,6 +289,78 @@ describe("App", () => {
     expect(wrapper.text()).toContain("success");
     expect(wrapper.text()).toContain("All tests passed.");
     expect(wrapper.text()).toContain("5s");
+  });
+
+  it("filters dashboard configs with status, template, date range, and search text", async () => {
+    const fetchMock = installFetch([baseConfig()]);
+    const wrapper = mount(App);
+    await flushPromises();
+
+    await wrapper.get("#config-status-filter").setValue("running");
+    await wrapper.get("#config-template-filter").setValue("template-1");
+    await wrapper.get("#config-from-filter").setValue("2026-06-10");
+    await wrapper.get("#config-to-filter").setValue("2026-06-18");
+    await wrapper.get("#config-search-filter").setValue("review");
+    await wrapper.get('[data-test="apply-config-filters"]').trigger("click");
+    await flushPromises();
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/configs?status=running&template_id=template-1&from=2026-06-10&to=2026-06-18&q=review",
+    );
+  });
+
+  it("groups loop detail history by run, shows stats, and exposes exports", async () => {
+    installFetch(
+      [baseConfig({ status: "completed", current_iteration: 3, max_iterations: 3 })],
+      [
+        baseResult({
+          run_id: "550e8400-e29b-41d4-a716-446655440001",
+          iteration: 1,
+          result: "First run passed.",
+          started_at: "2026-06-18T09:00:00Z",
+          completed_at: "2026-06-18T09:00:05Z",
+        }),
+        baseResult({
+          run_id: "550e8400-e29b-41d4-a716-446655440001",
+          iteration: 2,
+          result: "Second iteration failed.",
+          status: "error",
+          started_at: "2026-06-18T09:01:00Z",
+          completed_at: "2026-06-18T09:01:15Z",
+        }),
+        baseResult({
+          run_id: "550e8400-e29b-41d4-a716-446655440002",
+          iteration: 1,
+          result: "Second run passed.",
+          started_at: "2026-06-18T09:02:00Z",
+          completed_at: "2026-06-18T09:02:10Z",
+        }),
+      ],
+    );
+    const wrapper = mount(App);
+    await flushPromises();
+
+    await wrapper.get('[data-test="view-config-1"]').trigger("click");
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("Total iterations");
+    expect(wrapper.text()).toContain("3");
+    expect(wrapper.text()).toContain("Success");
+    expect(wrapper.text()).toContain("2");
+    expect(wrapper.text()).toContain("Failures");
+    expect(wrapper.text()).toContain("1");
+    expect(wrapper.text()).toContain("Total duration");
+    expect(wrapper.text()).toContain("30s");
+    expect(wrapper.text()).toContain("Average time");
+    expect(wrapper.text()).toContain("10s");
+    expect(wrapper.text()).toContain("Run 550e8400-e29b-41d4-a716-446655440001");
+    expect(wrapper.text()).toContain("Run 550e8400-e29b-41d4-a716-446655440002");
+    expect(wrapper.get('[data-test="export-json-config-1"]').attributes("href")).toBe(
+      "/api/configs/config-1/export?format=json",
+    );
+    expect(wrapper.get('[data-test="export-markdown-config-1"]').attributes("href")).toBe(
+      "/api/configs/config-1/export?format=markdown",
+    );
   });
 
   it("polls loop results every three seconds while running", async () => {

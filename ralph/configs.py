@@ -73,12 +73,32 @@ def create_config_from_template(
     return payload
 
 
-def list_configs(db_path: Path) -> list[ConfigPayload]:
+def list_configs(
+    db_path: Path,
+    *,
+    status: Optional[str] = None,
+    template_id: Optional[str] = None,
+    from_date: Optional[str] = None,
+    to_date: Optional[str] = None,
+    q: Optional[str] = None,
+) -> list[ConfigPayload]:
     with sqlite3.connect(db_path) as connection:
         rows = connection.execute(
             "select config_json from configs order by created_at asc"
         ).fetchall()
-    return [json.loads(row[0]) for row in rows]
+    configs = [json.loads(row[0]) for row in rows]
+    return [
+        config
+        for config in configs
+        if _matches_config_filters(
+            config,
+            status=status,
+            template_id=template_id,
+            from_date=from_date,
+            to_date=to_date,
+            q=q,
+        )
+    ]
 
 
 def get_config(db_path: Path, config_id: str) -> Optional[ConfigPayload]:
@@ -174,3 +194,44 @@ def _write_config_file(home: Path, payload: ConfigPayload) -> None:
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _matches_config_filters(
+    config: ConfigPayload,
+    *,
+    status: Optional[str],
+    template_id: Optional[str],
+    from_date: Optional[str],
+    to_date: Optional[str],
+    q: Optional[str],
+) -> bool:
+    if status and config["status"] != status:
+        return False
+    if template_id and config.get("template_id") != template_id:
+        return False
+
+    created_at = config["created_at"]
+    if from_date and created_at < _start_of_day(from_date):
+        return False
+    if to_date and created_at > _end_of_day(to_date):
+        return False
+
+    if q and q.strip():
+        needle = q.strip().casefold()
+        haystack = f"{config['name']} {config['prompt']}".casefold()
+        if needle not in haystack:
+            return False
+
+    return True
+
+
+def _start_of_day(value: str) -> str:
+    if "T" in value:
+        return value
+    return f"{value}T00:00:00Z"
+
+
+def _end_of_day(value: str) -> str:
+    if "T" in value:
+        return value
+    return f"{value}T23:59:59Z"
