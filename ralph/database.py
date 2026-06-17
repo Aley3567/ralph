@@ -30,7 +30,8 @@ def initialize_database(home: Optional[Path] = None) -> Path:
                 status text not null,
                 result_json text not null,
                 started_at text not null,
-                completed_at text not null
+                completed_at text not null,
+                unique (run_id, iteration)
             );
 
             create table if not exists templates (

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
 
 type LoopConfig = {
   id: string;
@@ -15,6 +15,18 @@ type LoopConfig = {
   updated_at: string;
 };
 
+type LoopResult = {
+  run_id: string;
+  config_id: string;
+  iteration: number;
+  prompt_used: string;
+  result: string;
+  status: "success" | "error";
+  started_at: string;
+  completed_at: string;
+  metadata: Record<string, unknown>;
+};
+
 type ConfigRequest = {
   name: string;
   prompt: string;
@@ -28,6 +40,9 @@ const loading = ref(true);
 const saving = ref(false);
 const deletingId = ref<string | null>(null);
 const editingId = ref<string | null>(null);
+const selectedConfigId = ref<string | null>(null);
+const results = ref<LoopResult[]>([]);
+const loadingResults = ref(false);
 const errorMessage = ref("");
 
 const form = reactive({
@@ -37,12 +52,20 @@ const form = reactive({
   termination_condition: "",
   working_directory: "",
 });
+let resultPollTimer: ReturnType<typeof setInterval> | null = null;
 
 const formTitle = computed(() => (editingId.value ? "Edit loop config" : "Create loop config"));
 const submitLabel = computed(() => (editingId.value ? "Save changes" : "Create config"));
+const selectedConfig = computed(
+  () => configs.value.find((config) => config.id === selectedConfigId.value) ?? null,
+);
 
 onMounted(() => {
   void loadConfigs();
+});
+
+onBeforeUnmount(() => {
+  stopResultPolling();
 });
 
 async function loadConfigs() {
@@ -55,10 +78,64 @@ async function loadConfigs() {
       throw new Error("Unable to load loop configs.");
     }
     configs.value = await response.json();
+    if (selectedConfigId.value && !configs.value.some((config) => config.id === selectedConfigId.value)) {
+      selectedConfigId.value = null;
+      results.value = [];
+    }
+    syncResultPolling();
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : "Unable to load loop configs.";
   } finally {
     loading.value = false;
+  }
+}
+
+async function selectConfig(config: LoopConfig) {
+  selectedConfigId.value = config.id;
+  await loadResults(config.id);
+  syncResultPolling();
+}
+
+async function loadResults(configId: string) {
+  loadingResults.value = true;
+  errorMessage.value = "";
+
+  try {
+    const response = await fetch(`/api/configs/${configId}/results`);
+    if (!response.ok) {
+      throw new Error("Unable to load loop results.");
+    }
+    results.value = await response.json();
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : "Unable to load loop results.";
+  } finally {
+    loadingResults.value = false;
+  }
+}
+
+async function refreshSelectedLoop() {
+  if (selectedConfigId.value === null) {
+    stopResultPolling();
+    return;
+  }
+
+  const configId = selectedConfigId.value;
+  errorMessage.value = "";
+
+  try {
+    const response = await fetch(`/api/configs/${configId}`);
+    if (!response.ok) {
+      throw new Error("Unable to load loop config.");
+    }
+    const updated = (await response.json()) as LoopConfig;
+    const existingIndex = configs.value.findIndex((config) => config.id === updated.id);
+    if (existingIndex >= 0) {
+      configs.value.splice(existingIndex, 1, updated);
+    }
+    await loadResults(configId);
+    syncResultPolling();
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : "Unable to load loop config.";
   }
 }
 
@@ -123,6 +200,11 @@ async function deleteConfig(config: LoopConfig) {
     if (editingId.value === config.id) {
       resetForm();
     }
+    if (selectedConfigId.value === config.id) {
+      selectedConfigId.value = null;
+      results.value = [];
+      stopResultPolling();
+    }
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : "Unable to delete loop config.";
   } finally {
@@ -137,6 +219,38 @@ function resetForm() {
   form.max_iterations = 3;
   form.termination_condition = "";
   form.working_directory = "";
+}
+
+function formatDuration(result: LoopResult) {
+  const started = new Date(result.started_at).getTime();
+  const completed = new Date(result.completed_at).getTime();
+  const seconds = Math.max(0, Math.round((completed - started) / 1000));
+  return `${seconds}s`;
+}
+
+function syncResultPolling() {
+  if (selectedConfig.value?.status === "running") {
+    startResultPolling();
+  } else {
+    stopResultPolling();
+  }
+}
+
+function startResultPolling() {
+  if (resultPollTimer !== null || selectedConfigId.value === null) {
+    return;
+  }
+  resultPollTimer = setInterval(() => {
+    void refreshSelectedLoop();
+  }, 3000);
+}
+
+function stopResultPolling() {
+  if (resultPollTimer === null) {
+    return;
+  }
+  clearInterval(resultPollTimer);
+  resultPollTimer = null;
 }
 </script>
 
@@ -226,6 +340,14 @@ function resetForm() {
                   <button
                     class="ghost-button"
                     type="button"
+                    :data-test="`view-${config.id}`"
+                    @click="selectConfig(config)"
+                  >
+                    View
+                  </button>
+                  <button
+                    class="ghost-button"
+                    type="button"
                     :data-test="`edit-${config.id}`"
                     @click="editConfig(config)"
                   >
@@ -245,6 +367,32 @@ function resetForm() {
             </tbody>
           </table>
         </div>
+
+        <section v-if="selectedConfig" class="result-detail" aria-labelledby="result-detail-heading">
+          <div class="section-header">
+            <div>
+              <p class="section-kicker">Loop Detail</p>
+              <h2 id="result-detail-heading">{{ selectedConfig.name }}</h2>
+            </div>
+            <span class="progress">
+              Iteration {{ selectedConfig.current_iteration }} / {{ selectedConfig.max_iterations }}
+            </span>
+          </div>
+
+          <p v-if="loadingResults" class="muted">Loading loop results...</p>
+          <p v-else-if="results.length === 0" class="empty">No results yet.</p>
+
+          <div v-else class="result-list">
+            <article v-for="result in results" :key="`${result.run_id}-${result.iteration}`" class="result-card">
+              <div class="result-card-header">
+                <strong>Iteration {{ result.iteration }}</strong>
+                <span class="status">{{ result.status }}</span>
+                <span class="duration">{{ formatDuration(result) }}</span>
+              </div>
+              <p>{{ result.result }}</p>
+            </article>
+          </div>
+        </section>
       </section>
     </section>
   </main>
@@ -440,6 +588,50 @@ button:disabled {
 
 .table-wrap {
   overflow-x: auto;
+}
+
+.result-detail {
+  margin-top: 24px;
+  border-top: 1px solid #edf0ec;
+  padding-top: 20px;
+}
+
+.progress {
+  border-radius: 999px;
+  padding: 6px 10px;
+  color: #214e3d;
+  font-weight: 900;
+  background: #e9f3ed;
+}
+
+.result-list {
+  display: grid;
+  gap: 12px;
+}
+
+.result-card {
+  border: 1px solid #d8ddd4;
+  border-radius: 8px;
+  padding: 14px;
+  background: #fbfcfd;
+}
+
+.result-card-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.result-card p {
+  margin: 10px 0 0;
+  color: #24313a;
+  white-space: pre-wrap;
+}
+
+.duration {
+  color: #5e6c75;
+  font-weight: 800;
 }
 
 table {

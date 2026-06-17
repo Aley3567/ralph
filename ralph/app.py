@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+from typing import Optional
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
@@ -13,6 +14,7 @@ from ralph.configs import (
 )
 from ralph.database import initialize_database
 from ralph.home import initialize_ralph_home
+from ralph.results import list_results
 
 
 INDEX_HTML = """<!doctype html>
@@ -99,6 +101,13 @@ def create_app() -> FastAPI:
         if config is None:
             raise HTTPException(status_code=404, detail="Config not found")
         return config
+
+    @app.get("/api/configs/{config_id}/results")
+    async def list_loop_results(config_id: str, since: Optional[str] = None):
+        config = get_config(app.state.ralph_db, config_id)
+        if config is None:
+            raise HTTPException(status_code=404, detail="Config not found")
+        return list_results(app.state.ralph_home, app.state.ralph_db, config_id, since)
 
     @app.put("/api/configs/{config_id}")
     async def update_loop_config(config_id: str, request: ConfigCreate):
