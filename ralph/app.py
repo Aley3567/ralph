@@ -6,12 +6,14 @@ from fastapi.responses import HTMLResponse
 
 from ralph.configs import (
     ConfigCreate,
+    ConfigStatusUpdate,
     create_config,
     create_config_from_template,
     delete_config,
     get_config,
     list_configs,
     update_config,
+    update_config_status,
 )
 from ralph.database import initialize_database
 from ralph.home import initialize_ralph_home
@@ -177,6 +179,15 @@ def create_app() -> FastAPI:
     @app.put("/api/configs/{config_id}")
     async def update_loop_config(config_id: str, request: ConfigCreate):
         config = update_config(app.state.ralph_home, app.state.ralph_db, config_id, request)
+        if config is None:
+            raise HTTPException(status_code=404, detail="Config not found")
+        return config
+
+    @app.patch("/api/configs/{config_id}/status")
+    async def update_loop_config_status(config_id: str, request: ConfigStatusUpdate):
+        config = update_config_status(
+            app.state.ralph_home, app.state.ralph_db, config_id, request
+        )
         if config is None:
             raise HTTPException(status_code=404, detail="Config not found")
         return config

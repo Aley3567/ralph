@@ -162,6 +162,13 @@ function installFetch(
       return response(updated);
     }
 
+    if (url === "/api/configs/config-1/status" && method === "PATCH") {
+      const payload = JSON.parse(String(init?.body));
+      const updated = { ...configs[0], status: payload.status, updated_at: "2026-06-18T01:00:00Z" };
+      configs[0] = updated;
+      return response(updated);
+    }
+
     if (url === "/api/configs/config-1" && method === "GET") {
       return response(configs[0]);
     }
@@ -312,6 +319,82 @@ describe("App", () => {
     await flushPromises();
 
     expect(resultFetchCount(fetchMock)).toBe(2);
+  });
+
+  it("updates selected loop status from detail controls", async () => {
+    const fetchMock = installFetch([baseConfig({ status: "running", current_iteration: 1 })]);
+    const wrapper = mount(App);
+    await flushPromises();
+
+    await wrapper.get('[data-test="view-config-1"]').trigger("click");
+    await flushPromises();
+
+    await wrapper.get('[data-test="pause-config-1"]').trigger("click");
+    await flushPromises();
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/configs/config-1/status",
+      expect.objectContaining({
+        method: "PATCH",
+        body: JSON.stringify({ status: "paused" }),
+      }),
+    );
+    expect(wrapper.text()).toContain("paused");
+
+    await wrapper.get('[data-test="resume-config-1"]').trigger("click");
+    await flushPromises();
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/configs/config-1/status",
+      expect.objectContaining({
+        method: "PATCH",
+        body: JSON.stringify({ status: "running" }),
+      }),
+    );
+    expect(wrapper.text()).toContain("running");
+
+    await wrapper.get('[data-test="stop-config-1"]').trigger("click");
+    await flushPromises();
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/configs/config-1/status",
+      expect.objectContaining({
+        method: "PATCH",
+        body: JSON.stringify({ status: "completed" }),
+      }),
+    );
+    expect(wrapper.text()).toContain("completed");
+  });
+
+  it("saves inline prompt edits while a selected loop is paused", async () => {
+    const fetchMock = installFetch([baseConfig({ status: "paused", current_iteration: 1 })]);
+    const wrapper = mount(App);
+    await flushPromises();
+
+    await wrapper.get('[data-test="view-config-1"]').trigger("click");
+    await flushPromises();
+
+    await wrapper.get('[data-test="inline-prompt-config-1"]').setValue("Run lint only.");
+    await wrapper.get('[data-test="save-inline-prompt-config-1"]').trigger("click");
+    await flushPromises();
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/configs/config-1",
+      expect.objectContaining({
+        method: "PUT",
+        body: JSON.stringify({
+          name: "Code review loop",
+          prompt: "Run lint only.",
+          max_iterations: 3,
+          termination_condition: null,
+          working_directory: "/tmp/project",
+        }),
+      }),
+    );
+    expect((wrapper.get('[data-test="inline-prompt-config-1"]').element as HTMLTextAreaElement).value).toBe(
+      "Run lint only.",
+    );
+    expect(wrapper.text()).toContain("paused");
   });
 
   it.each(["completed", "failed", "paused"])(
