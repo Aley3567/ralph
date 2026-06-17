@@ -19,7 +19,9 @@ def initialize_ralph_home() -> Path:
     home.mkdir(parents=True, exist_ok=True)
 
     for directory in PROTOCOL_DIRECTORIES:
-        (home / directory).mkdir(parents=True, exist_ok=True)
+        protocol_dir = home / directory
+        protocol_dir.mkdir(parents=True, exist_ok=True)
+        _ensure_writable(protocol_dir)
 
     _copy_schema_files(home / "schemas")
     return home
@@ -31,3 +33,9 @@ def _copy_schema_files(target_dir: Path) -> None:
         if schema_file.name.endswith(".schema.json"):
             with resources.as_file(schema_file) as source:
                 shutil.copyfile(source, target_dir / schema_file.name)
+
+
+def _ensure_writable(path: Path) -> None:
+    probe = path / ".ralph-write-test"
+    probe.write_text("ok", encoding="utf-8")
+    probe.unlink()

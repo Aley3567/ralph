@@ -27,6 +27,11 @@ type LoopResult = {
   metadata: Record<string, unknown>;
 };
 
+type ErrorDetail = {
+  message?: string;
+  action?: string;
+};
+
 type ConfigRequest = {
   name: string;
   prompt: string;
@@ -93,18 +98,14 @@ async function loadConfigs() {
   errorMessage.value = "";
 
   try {
-    const response = await fetch("/api/configs");
-    if (!response.ok) {
-      throw new Error("Unable to load loop configs.");
-    }
-    configs.value = await response.json();
+    configs.value = await requestJson<LoopConfig[]>("/api/configs", undefined, "Unable to load loop configs.");
     if (selectedConfigId.value && !configs.value.some((config) => config.id === selectedConfigId.value)) {
       selectedConfigId.value = null;
       results.value = [];
     }
     syncResultPolling();
   } catch (error) {
-    errorMessage.value = error instanceof Error ? error.message : "Unable to load loop configs.";
+    errorMessage.value = formatError(error, "Unable to load loop configs.");
   } finally {
     loading.value = false;
   }
@@ -121,13 +122,13 @@ async function loadResults(configId: string) {
   errorMessage.value = "";
 
   try {
-    const response = await fetch(`/api/configs/${configId}/results`);
-    if (!response.ok) {
-      throw new Error("Unable to load loop results.");
-    }
-    results.value = await response.json();
+    results.value = await requestJson<LoopResult[]>(
+      `/api/configs/${configId}/results`,
+      undefined,
+      "Unable to load loop results.",
+    );
   } catch (error) {
-    errorMessage.value = error instanceof Error ? error.message : "Unable to load loop results.";
+    errorMessage.value = formatError(error, "Unable to load loop results.");
   } finally {
     loadingResults.value = false;
   }
@@ -143,11 +144,11 @@ async function refreshSelectedLoop() {
   errorMessage.value = "";
 
   try {
-    const response = await fetch(`/api/configs/${configId}`);
-    if (!response.ok) {
-      throw new Error("Unable to load loop config.");
-    }
-    const updated = (await response.json()) as LoopConfig;
+    const updated = await requestJson<LoopConfig>(
+      `/api/configs/${configId}`,
+      undefined,
+      "Unable to load loop config.",
+    );
     const existingIndex = configs.value.findIndex((config) => config.id === updated.id);
     if (existingIndex >= 0) {
       configs.value.splice(existingIndex, 1, updated);
@@ -155,7 +156,7 @@ async function refreshSelectedLoop() {
     await loadResults(configId);
     syncResultPolling();
   } catch (error) {
-    errorMessage.value = error instanceof Error ? error.message : "Unable to load loop config.";
+    errorMessage.value = formatError(error, "Unable to load loop config.");
   }
 }
 
@@ -164,13 +165,9 @@ async function loadTemplates() {
   errorMessage.value = "";
 
   try {
-    const response = await fetch("/api/templates");
-    if (!response.ok) {
-      throw new Error("Unable to load templates.");
-    }
-    templates.value = await response.json();
+    templates.value = await requestJson<LoopTemplate[]>("/api/templates", undefined, "Unable to load templates.");
   } catch (error) {
-    errorMessage.value = error instanceof Error ? error.message : "Unable to load templates.";
+    errorMessage.value = formatError(error, "Unable to load templates.");
   } finally {
     templatesLoading.value = false;
   }
@@ -189,17 +186,15 @@ async function submitConfig() {
   };
 
   try {
-    const response = await fetch(editingId.value ? `/api/configs/${editingId.value}` : "/api/configs", {
-      method: editingId.value ? "PUT" : "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-
-    if (!response.ok) {
-      throw new Error("Unable to save loop config.");
-    }
-
-    const saved = (await response.json()) as LoopConfig;
+    const saved = await requestJson<LoopConfig>(
+      editingId.value ? `/api/configs/${editingId.value}` : "/api/configs",
+      {
+        method: editingId.value ? "PUT" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      },
+      "Unable to save loop config.",
+    );
     const existingIndex = configs.value.findIndex((config) => config.id === saved.id);
     if (existingIndex >= 0) {
       configs.value.splice(existingIndex, 1, saved);
@@ -209,7 +204,7 @@ async function submitConfig() {
 
     resetForm();
   } catch (error) {
-    errorMessage.value = error instanceof Error ? error.message : "Unable to save loop config.";
+    errorMessage.value = formatError(error, "Unable to save loop config.");
   } finally {
     saving.value = false;
   }
@@ -220,14 +215,15 @@ async function useTemplate(template: LoopTemplate) {
   errorMessage.value = "";
 
   try {
-    const response = await fetch(`/api/configs/from-template/${template.id}`, { method: "POST" });
-    if (!response.ok) {
-      throw new Error("Unable to create config from template.");
-    }
-    configs.value.push((await response.json()) as LoopConfig);
+    configs.value.push(
+      await requestJson<LoopConfig>(
+        `/api/configs/from-template/${template.id}`,
+        { method: "POST" },
+        "Unable to create config from template.",
+      ),
+    );
   } catch (error) {
-    errorMessage.value =
-      error instanceof Error ? error.message : "Unable to create config from template.";
+    errorMessage.value = formatError(error, "Unable to create config from template.");
   } finally {
     templateActionId.value = null;
   }
@@ -238,13 +234,15 @@ async function cloneTemplate(template: LoopTemplate) {
   errorMessage.value = "";
 
   try {
-    const response = await fetch(`/api/templates/${template.id}/clone`, { method: "POST" });
-    if (!response.ok) {
-      throw new Error("Unable to clone template.");
-    }
-    templates.value.push((await response.json()) as LoopTemplate);
+    templates.value.push(
+      await requestJson<LoopTemplate>(
+        `/api/templates/${template.id}/clone`,
+        { method: "POST" },
+        "Unable to clone template.",
+      ),
+    );
   } catch (error) {
-    errorMessage.value = error instanceof Error ? error.message : "Unable to clone template.";
+    errorMessage.value = formatError(error, "Unable to clone template.");
   } finally {
     templateActionId.value = null;
   }
@@ -257,11 +255,11 @@ async function deleteTemplate(template: LoopTemplate) {
   try {
     const response = await fetch(`/api/templates/${template.id}`, { method: "DELETE" });
     if (!response.ok) {
-      throw new Error("Unable to delete template.");
+      throw new Error(await responseErrorMessage(response, "Unable to delete template."));
     }
     templates.value = templates.value.filter((item) => item.id !== template.id);
   } catch (error) {
-    errorMessage.value = error instanceof Error ? error.message : "Unable to delete template.";
+    errorMessage.value = formatError(error, "Unable to delete template.");
   } finally {
     templateActionId.value = null;
   }
@@ -283,7 +281,7 @@ async function deleteConfig(config: LoopConfig) {
   try {
     const response = await fetch(`/api/configs/${config.id}`, { method: "DELETE" });
     if (!response.ok) {
-      throw new Error("Unable to delete loop config.");
+      throw new Error(await responseErrorMessage(response, "Unable to delete loop config."));
     }
     configs.value = configs.value.filter((item) => item.id !== config.id);
     if (editingId.value === config.id) {
@@ -295,7 +293,7 @@ async function deleteConfig(config: LoopConfig) {
       stopResultPolling();
     }
   } catch (error) {
-    errorMessage.value = error instanceof Error ? error.message : "Unable to delete loop config.";
+    errorMessage.value = formatError(error, "Unable to delete loop config.");
   } finally {
     deletingId.value = null;
   }
@@ -313,8 +311,45 @@ function resetForm() {
 function formatDuration(result: LoopResult) {
   const started = new Date(result.started_at).getTime();
   const completed = new Date(result.completed_at).getTime();
+  if (Number.isNaN(started) || Number.isNaN(completed)) {
+    return "unknown duration";
+  }
   const seconds = Math.max(0, Math.round((completed - started) / 1000));
   return `${seconds}s`;
+}
+
+async function requestJson<T>(url: string, init: RequestInit | undefined, fallback: string): Promise<T> {
+  const response = await fetch(url, init);
+  if (!response.ok) {
+    throw new Error(await responseErrorMessage(response, fallback));
+  }
+  return (await response.json()) as T;
+}
+
+async function responseErrorMessage(response: Response, fallback: string) {
+  try {
+    const body = (await response.json()) as { detail?: string | ErrorDetail };
+    if (typeof body.detail === "string") {
+      return body.detail;
+    }
+    if (body.detail?.message) {
+      return [body.detail.message, body.detail.action].filter(Boolean).join(" ");
+    }
+  } catch {
+    return fallback;
+  }
+  return fallback;
+}
+
+function formatError(error: unknown, fallback: string) {
+  if (error instanceof TypeError) {
+    return "Server unreachable. Retrying is available when the backend is back online.";
+  }
+  return error instanceof Error ? error.message : fallback;
+}
+
+function isParseError(result: LoopResult) {
+  return result.metadata.parse_error === true;
 }
 
 function syncResultPolling() {
@@ -353,7 +388,10 @@ function stopResultPolling() {
       <button class="secondary-button" type="button" @click="refreshAll">Refresh</button>
     </header>
 
-    <p v-if="errorMessage" class="error" role="alert">{{ errorMessage }}</p>
+    <div v-if="errorMessage" class="error" role="alert">
+      <span>{{ errorMessage }}</span>
+      <button class="ghost-button" type="button" data-test="retry-error" @click="refreshAll">Retry</button>
+    </div>
 
     <section class="workspace" aria-label="Loop configuration workspace">
       <form class="editor" @submit.prevent="submitConfig">
@@ -469,16 +507,19 @@ function stopResultPolling() {
           </div>
 
           <p v-if="loadingResults" class="muted">Loading loop results...</p>
-          <p v-else-if="results.length === 0" class="empty">No results yet.</p>
+          <p v-else-if="results.length === 0" class="empty">
+            No results yet. Run /ralph run {{ selectedConfig.id }} to start this loop.
+          </p>
 
           <div v-else class="result-list">
             <article v-for="result in results" :key="`${result.run_id}-${result.iteration}`" class="result-card">
               <div class="result-card-header">
                 <strong>Iteration {{ result.iteration }}</strong>
-                <span class="status">{{ result.status }}</span>
+                <span class="status">{{ isParseError(result) ? "Parse error" : result.status }}</span>
                 <span class="duration">{{ formatDuration(result) }}</span>
               </div>
               <p>{{ result.result }}</p>
+              <p v-if="isParseError(result)" class="parse-path">{{ result.metadata.path }}</p>
             </article>
           </div>
         </section>
@@ -740,6 +781,10 @@ button:disabled {
 }
 
 .error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   width: min(1180px, 100%);
   margin: 0 auto 16px;
   border: 1px solid #f0c5c5;
@@ -747,6 +792,10 @@ button:disabled {
   padding: 12px 14px;
   color: #7f1d1d;
   background: #fff5f5;
+}
+
+.error span {
+  min-width: 0;
 }
 
 .table-wrap {
@@ -790,6 +839,12 @@ button:disabled {
   margin: 10px 0 0;
   color: #24313a;
   white-space: pre-wrap;
+}
+
+.result-card .parse-path {
+  color: #7f1d1d;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  overflow-wrap: anywhere;
 }
 
 .duration {

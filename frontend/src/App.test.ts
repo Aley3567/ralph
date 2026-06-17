@@ -291,6 +291,103 @@ describe("App", () => {
     expect(wrapper.text()).toContain("5s");
   });
 
+  it("shows a suggested action when a loop has no results yet", async () => {
+    installFetch([baseConfig()], []);
+    const wrapper = mount(App);
+    await flushPromises();
+
+    await wrapper.get('[data-test="view-config-1"]').trigger("click");
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("No results yet.");
+    expect(wrapper.text()).toContain("Run /ralph run config-1 to start this loop.");
+  });
+
+  it("surfaces config file not found responses from the API", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/configs") {
+          return response([baseConfig()]);
+        }
+        if (url === "/api/templates") {
+          return response([]);
+        }
+        if (url === "/api/configs/config-1/results") {
+          return response(
+            {
+              detail: {
+                code: "config_file_not_found",
+                message: "Config file not found.",
+                action: "Recreate the loop config or restore the missing JSON file.",
+              },
+            },
+            404,
+          );
+        }
+        return response({ detail: "Not found" }, 404);
+      }),
+    );
+    const wrapper = mount(App);
+    await flushPromises();
+
+    await wrapper.get('[data-test="view-config-1"]').trigger("click");
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("Config file not found.");
+    expect(wrapper.text()).toContain("Recreate the loop config or restore the missing JSON file.");
+  });
+
+  it("marks malformed result files with a parse error indicator", async () => {
+    installFetch(
+      [baseConfig()],
+      [
+        baseResult({
+          status: "error",
+          result: "Parse error: result file is not valid JSON.",
+          metadata: { parse_error: true, path: "/tmp/.ralph/results/run-1/2.json" },
+        }),
+      ],
+    );
+    const wrapper = mount(App);
+    await flushPromises();
+
+    await wrapper.get('[data-test="view-config-1"]').trigger("click");
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("Parse error");
+    expect(wrapper.text()).toContain("/tmp/.ralph/results/run-1/2.json");
+  });
+
+  it("shows server unreachable state and lets the user retry", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify([]), { status: 200, headers: { "Content-Type": "application/json" } }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify([]), { status: 200, headers: { "Content-Type": "application/json" } }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify([]), { status: 200, headers: { "Content-Type": "application/json" } }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const wrapper = mount(App);
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("Server unreachable.");
+    expect(wrapper.text()).toContain("Retrying is available when the backend is back online.");
+
+    await wrapper.get('[data-test="retry-error"]').trigger("click");
+    await flushPromises();
+
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(wrapper.text()).not.toContain("Server unreachable.");
+  });
+
   it("polls loop results every three seconds while running", async () => {
     vi.useFakeTimers();
     const fetchMock = installFetch(
