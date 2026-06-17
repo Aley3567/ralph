@@ -17,6 +17,18 @@ type LoopConfig = {
   updated_at: string;
 };
 
+type LoopResult = {
+  run_id: string;
+  config_id: string;
+  iteration: number;
+  prompt_used: string;
+  result: string;
+  status: string;
+  started_at: string;
+  completed_at: string;
+  metadata: Record<string, unknown>;
+};
+
 const baseConfig = (overrides: Partial<LoopConfig> = {}): LoopConfig => ({
   id: "config-1",
   name: "Code review loop",
@@ -32,6 +44,19 @@ const baseConfig = (overrides: Partial<LoopConfig> = {}): LoopConfig => ({
   ...overrides,
 });
 
+const baseResult = (overrides: Partial<LoopResult> = {}): LoopResult => ({
+  run_id: "550e8400-e29b-41d4-a716-446655440001",
+  config_id: "config-1",
+  iteration: 1,
+  prompt_used: "Run tests and summarize failures.",
+  result: "All tests passed.",
+  status: "success",
+  started_at: "2026-06-18T09:00:00Z",
+  completed_at: "2026-06-18T09:00:05Z",
+  metadata: {},
+  ...overrides,
+});
+
 function response(body: unknown, status = 200) {
   return Promise.resolve(
     new Response(body === null ? null : JSON.stringify(body), {
@@ -41,7 +66,7 @@ function response(body: unknown, status = 200) {
   );
 }
 
-function installFetch(configs: LoopConfig[]) {
+function installFetch(configs: LoopConfig[], results: LoopResult[] = []) {
   const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? "GET";
@@ -70,9 +95,17 @@ function installFetch(configs: LoopConfig[]) {
       return response(updated);
     }
 
+    if (url === "/api/configs/config-1" && method === "GET") {
+      return response(configs[0]);
+    }
+
     if (url === "/api/configs/config-1" && method === "DELETE") {
       configs.splice(0, 1);
       return response(null, 204);
+    }
+
+    if (url === "/api/configs/config-1/results" && method === "GET") {
+      return response(results);
     }
 
     return response({ detail: "Not found" }, 404);
@@ -84,6 +117,7 @@ function installFetch(configs: LoopConfig[]) {
 
 describe("App", () => {
   beforeEach(() => {
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   });
 
@@ -172,4 +206,73 @@ describe("App", () => {
     expect(wrapper.text()).not.toContain("Code review loop");
     expect(wrapper.text()).toContain("No loop configs yet.");
   });
+
+  it("shows loop detail results with progress and duration", async () => {
+    installFetch(
+      [baseConfig({ status: "running", current_iteration: 1, max_iterations: 3 })],
+      [baseResult()],
+    );
+    const wrapper = mount(App);
+    await flushPromises();
+
+    await wrapper.get('[data-test="view-config-1"]').trigger("click");
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("Iteration 1 / 3");
+    expect(wrapper.text()).toContain("success");
+    expect(wrapper.text()).toContain("All tests passed.");
+    expect(wrapper.text()).toContain("5s");
+  });
+
+  it("polls loop results every three seconds while running", async () => {
+    vi.useFakeTimers();
+    const fetchMock = installFetch(
+      [baseConfig({ status: "running", current_iteration: 1, max_iterations: 3 })],
+      [baseResult()],
+    );
+    const wrapper = mount(App);
+    await flushPromises();
+
+    await wrapper.get('[data-test="view-config-1"]').trigger("click");
+    await flushPromises();
+
+    expect(resultFetchCount(fetchMock)).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(2999);
+    expect(resultFetchCount(fetchMock)).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(1);
+    await flushPromises();
+
+    expect(resultFetchCount(fetchMock)).toBe(2);
+  });
+
+  it.each(["completed", "failed", "paused"])(
+    "stops polling after a running loop reaches %s",
+    async (terminalStatus) => {
+    vi.useFakeTimers();
+    const configs = [baseConfig({ status: "running", current_iteration: 1, max_iterations: 3 })];
+    const fetchMock = installFetch(configs, [baseResult()]);
+    const wrapper = mount(App);
+    await flushPromises();
+
+    await wrapper.get('[data-test="view-config-1"]').trigger("click");
+    await flushPromises();
+    configs[0] = { ...configs[0], status: terminalStatus, current_iteration: 3 };
+
+    await vi.advanceTimersByTimeAsync(3000);
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(3000);
+    await flushPromises();
+
+    expect(resultFetchCount(fetchMock)).toBe(2);
+    expect(wrapper.text()).toContain("Iteration 3 / 3");
+    },
+  );
 });
+
+function resultFetchCount(fetchMock: ReturnType<typeof installFetch>) {
+  return fetchMock.mock.calls.filter(([input]) =>
+    String(input).startsWith("/api/configs/config-1/results"),
+  ).length;
+}
