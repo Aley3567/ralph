@@ -159,6 +159,111 @@ def test_update_config_syncs_sqlite_and_json_file(tmp_path, monkeypatch):
     assert row[3] == updated["updated_at"]
 
 
+@pytest.mark.parametrize(
+    ("status", "expected_status"),
+    [
+        ("paused", "paused"),
+        ("running", "running"),
+        ("completed", "completed"),
+    ],
+)
+def test_update_config_status_syncs_sqlite_and_json_file(
+    tmp_path, monkeypatch, status, expected_status
+):
+    home = tmp_path / "ralph-home"
+    workdir = tmp_path / "project"
+    workdir.mkdir()
+    monkeypatch.setenv("RALPH_HOME", str(home))
+
+    app = create_app()
+    with TestClient(app) as client:
+        created = client.post(
+            "/api/configs",
+            json=valid_config_request(workdir),
+        ).json()
+
+        response = client.patch(
+            f"/api/configs/{created['id']}/status",
+            json={"status": status},
+        )
+
+    assert response.status_code == 200
+    updated = response.json()
+    assert updated["id"] == created["id"]
+    assert updated["status"] == expected_status
+    assert updated["prompt"] == created["prompt"]
+    assert updated["current_iteration"] == 0
+    assert updated["updated_at"] != created["updated_at"]
+    validate_config(updated)
+
+    config_path = home / "configs" / f"{created['id']}.json"
+    assert json.loads(config_path.read_text(encoding="utf-8")) == updated
+
+    with sqlite3.connect(home / "ralph.db") as connection:
+        row = connection.execute(
+            "select status, config_json from configs where id = ?",
+            (created["id"],),
+        ).fetchone()
+
+    assert row is not None
+    assert row[0] == expected_status
+    assert json.loads(row[1]) == updated
+
+
+def test_pause_edit_resume_cycle_persists_through_api_layer(tmp_path, monkeypatch):
+    home = tmp_path / "ralph-home"
+    workdir = tmp_path / "project"
+    workdir.mkdir()
+    monkeypatch.setenv("RALPH_HOME", str(home))
+
+    app = create_app()
+    with TestClient(app) as client:
+        created = client.post(
+            "/api/configs",
+            json=valid_config_request(workdir),
+        ).json()
+        paused = client.patch(
+            f"/api/configs/{created['id']}/status",
+            json={"status": "paused"},
+        ).json()
+        edited = client.put(
+            f"/api/configs/{created['id']}",
+            json={
+                "name": paused["name"],
+                "prompt": "Run lint only before the next iteration.",
+                "max_iterations": paused["max_iterations"],
+                "termination_condition": paused["termination_condition"],
+                "working_directory": paused["working_directory"],
+            },
+        ).json()
+        resumed_response = client.patch(
+            f"/api/configs/{created['id']}/status",
+            json={"status": "running"},
+        )
+
+    assert resumed_response.status_code == 200
+    resumed = resumed_response.json()
+    assert paused["status"] == "paused"
+    assert edited["status"] == "paused"
+    assert resumed["status"] == "running"
+    assert resumed["prompt"] == "Run lint only before the next iteration."
+    assert resumed["current_iteration"] == 0
+    validate_config(resumed)
+
+    config_path = home / "configs" / f"{created['id']}.json"
+    assert json.loads(config_path.read_text(encoding="utf-8")) == resumed
+
+    with sqlite3.connect(home / "ralph.db") as connection:
+        row = connection.execute(
+            "select status, config_json from configs where id = ?",
+            (created["id"],),
+        ).fetchone()
+
+    assert row is not None
+    assert row[0] == "running"
+    assert json.loads(row[1]) == resumed
+
+
 def test_delete_config_removes_sqlite_row_and_json_file(tmp_path, monkeypatch):
     home = tmp_path / "ralph-home"
     workdir = tmp_path / "project"

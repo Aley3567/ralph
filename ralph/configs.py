@@ -2,7 +2,7 @@ import json
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Literal, Optional
 from uuid import uuid4
 
 from pydantic import BaseModel, Field, field_validator
@@ -27,6 +27,10 @@ class ConfigCreate(BaseModel):
         if not path.is_absolute() or not path.is_dir():
             raise ValueError("working_directory must be an existing absolute directory")
         return str(path)
+
+
+class ConfigStatusUpdate(BaseModel):
+    status: Literal["running", "paused", "completed"]
 
 
 def create_config(home: Path, db_path: Path, request: ConfigCreate) -> ConfigPayload:
@@ -106,6 +110,24 @@ def update_config(
         "max_iterations": request.max_iterations,
         "termination_condition": request.termination_condition,
         "working_directory": request.working_directory,
+        "updated_at": _utc_now(),
+    }
+    validate_config(payload)
+    _write_config_file(home, payload)
+    _update_config_row(db_path, payload)
+    return payload
+
+
+def update_config_status(
+    home: Path, db_path: Path, config_id: str, request: ConfigStatusUpdate
+) -> Optional[ConfigPayload]:
+    existing = get_config(db_path, config_id)
+    if existing is None:
+        return None
+
+    payload: ConfigPayload = {
+        **existing,
+        "status": request.status,
         "updated_at": _utc_now(),
     }
     validate_config(payload)

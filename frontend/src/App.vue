@@ -56,6 +56,8 @@ const templatesLoading = ref(true);
 const saving = ref(false);
 const deletingId = ref<string | null>(null);
 const templateActionId = ref<string | null>(null);
+const statusActionId = ref<string | null>(null);
+const promptSaveId = ref<string | null>(null);
 const editingId = ref<string | null>(null);
 const selectedConfigId = ref<string | null>(null);
 const results = ref<LoopResult[]>([]);
@@ -69,6 +71,7 @@ const form = reactive({
   termination_condition: "",
   working_directory: "",
 });
+const inlinePromptDraft = ref("");
 let resultPollTimer: ReturnType<typeof setInterval> | null = null;
 
 const formTitle = computed(() => (editingId.value ? "Edit loop config" : "Create loop config"));
@@ -112,6 +115,7 @@ async function loadConfigs() {
 
 async function selectConfig(config: LoopConfig) {
   selectedConfigId.value = config.id;
+  inlinePromptDraft.value = config.prompt;
   await loadResults(config.id);
   syncResultPolling();
 }
@@ -159,6 +163,60 @@ async function refreshSelectedLoop() {
   }
 }
 
+async function updateConfigStatus(config: LoopConfig, status: "running" | "paused" | "completed") {
+  statusActionId.value = `${status}:${config.id}`;
+  errorMessage.value = "";
+
+  try {
+    const response = await fetch(`/api/configs/${config.id}/status`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status }),
+    });
+    if (!response.ok) {
+      throw new Error("Unable to update loop status.");
+    }
+    const updated = (await response.json()) as LoopConfig;
+    replaceConfig(updated);
+    syncResultPolling();
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : "Unable to update loop status.";
+  } finally {
+    statusActionId.value = null;
+  }
+}
+
+async function saveInlinePrompt(config: LoopConfig) {
+  promptSaveId.value = config.id;
+  errorMessage.value = "";
+
+  const payload: ConfigRequest = {
+    name: config.name,
+    prompt: inlinePromptDraft.value,
+    max_iterations: config.max_iterations,
+    termination_condition: config.termination_condition,
+    working_directory: config.working_directory,
+  };
+
+  try {
+    const response = await fetch(`/api/configs/${config.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) {
+      throw new Error("Unable to save prompt.");
+    }
+    const updated = (await response.json()) as LoopConfig;
+    replaceConfig(updated);
+    inlinePromptDraft.value = updated.prompt;
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : "Unable to save prompt.";
+  } finally {
+    promptSaveId.value = null;
+  }
+}
+
 async function loadTemplates() {
   templatesLoading.value = true;
   errorMessage.value = "";
@@ -200,12 +258,7 @@ async function submitConfig() {
     }
 
     const saved = (await response.json()) as LoopConfig;
-    const existingIndex = configs.value.findIndex((config) => config.id === saved.id);
-    if (existingIndex >= 0) {
-      configs.value.splice(existingIndex, 1, saved);
-    } else {
-      configs.value.push(saved);
-    }
+    replaceConfig(saved);
 
     resetForm();
   } catch (error) {
@@ -308,6 +361,18 @@ function resetForm() {
   form.max_iterations = 3;
   form.termination_condition = "";
   form.working_directory = "";
+}
+
+function replaceConfig(updated: LoopConfig) {
+  const existingIndex = configs.value.findIndex((config) => config.id === updated.id);
+  if (existingIndex >= 0) {
+    configs.value.splice(existingIndex, 1, updated);
+  } else {
+    configs.value.push(updated);
+  }
+  if (selectedConfigId.value === updated.id && updated.status === "paused") {
+    inlinePromptDraft.value = updated.prompt;
+  }
 }
 
 function formatDuration(result: LoopResult) {
@@ -422,7 +487,7 @@ function stopResultPolling() {
                   <strong>{{ config.name }}</strong>
                   <span>{{ config.prompt }}</span>
                 </td>
-                <td><span class="status">{{ config.status }}</span></td>
+                <td><span :class="['status', `status-${config.status}`]">{{ config.status }}</span></td>
                 <td>{{ config.current_iteration }} / {{ config.max_iterations }}</td>
                 <td class="path">{{ config.working_directory }}</td>
                 <td class="actions">
@@ -463,10 +528,72 @@ function stopResultPolling() {
               <p class="section-kicker">Loop Detail</p>
               <h2 id="result-detail-heading">{{ selectedConfig.name }}</h2>
             </div>
-            <span class="progress">
-              Iteration {{ selectedConfig.current_iteration }} / {{ selectedConfig.max_iterations }}
-            </span>
+            <div class="detail-meta">
+              <span :class="['status', `status-${selectedConfig.status}`]">{{ selectedConfig.status }}</span>
+              <span class="progress">
+                Iteration {{ selectedConfig.current_iteration }} / {{ selectedConfig.max_iterations }}
+              </span>
+            </div>
           </div>
+
+          <div class="detail-controls" aria-label="Loop status controls">
+            <button
+              v-if="selectedConfig.status === 'running'"
+              class="ghost-button"
+              type="button"
+              :data-test="`pause-${selectedConfig.id}`"
+              :disabled="statusActionId === `paused:${selectedConfig.id}`"
+              @click="updateConfigStatus(selectedConfig, 'paused')"
+            >
+              {{ statusActionId === `paused:${selectedConfig.id}` ? "Pausing..." : "Pause" }}
+            </button>
+            <button
+              v-if="selectedConfig.status === 'paused'"
+              class="primary-button"
+              type="button"
+              :data-test="`resume-${selectedConfig.id}`"
+              :disabled="statusActionId === `running:${selectedConfig.id}`"
+              @click="updateConfigStatus(selectedConfig, 'running')"
+            >
+              {{ statusActionId === `running:${selectedConfig.id}` ? "Resuming..." : "Resume" }}
+            </button>
+            <button
+              class="danger-button"
+              type="button"
+              :data-test="`stop-${selectedConfig.id}`"
+              :disabled="
+                ['completed', 'failed'].includes(selectedConfig.status) ||
+                statusActionId === `completed:${selectedConfig.id}`
+              "
+              @click="updateConfigStatus(selectedConfig, 'completed')"
+            >
+              {{ statusActionId === `completed:${selectedConfig.id}` ? "Stopping..." : "Stop" }}
+            </button>
+          </div>
+
+          <form
+            v-if="selectedConfig.status === 'paused'"
+            class="inline-prompt-editor"
+            @submit.prevent="saveInlinePrompt(selectedConfig)"
+          >
+            <label :for="`inline-prompt-${selectedConfig.id}`">Prompt</label>
+            <textarea
+              :id="`inline-prompt-${selectedConfig.id}`"
+              v-model="inlinePromptDraft"
+              required
+              rows="5"
+              :data-test="`inline-prompt-${selectedConfig.id}`"
+            />
+            <button
+              class="primary-button"
+              type="button"
+              :data-test="`save-inline-prompt-${selectedConfig.id}`"
+              :disabled="promptSaveId === selectedConfig.id"
+              @click="saveInlinePrompt(selectedConfig)"
+            >
+              {{ promptSaveId === selectedConfig.id ? "Saving..." : "Save prompt" }}
+            </button>
+          </form>
 
           <p v-if="loadingResults" class="muted">Loading loop results...</p>
           <p v-else-if="results.length === 0" class="empty">No results yet.</p>
@@ -475,7 +602,7 @@ function stopResultPolling() {
             <article v-for="result in results" :key="`${result.run_id}-${result.iteration}`" class="result-card">
               <div class="result-card-header">
                 <strong>Iteration {{ result.iteration }}</strong>
-                <span class="status">{{ result.status }}</span>
+                <span :class="['status', `status-${result.status}`]">{{ result.status }}</span>
                 <span class="duration">{{ formatDuration(result) }}</span>
               </div>
               <p>{{ result.result }}</p>
@@ -759,6 +886,32 @@ button:disabled {
   padding-top: 20px;
 }
 
+.detail-meta,
+.detail-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.detail-controls {
+  margin: 12px 0 16px;
+}
+
+.inline-prompt-editor {
+  display: grid;
+  gap: 10px;
+  margin: 0 0 18px;
+  border: 1px solid #d8ddd4;
+  border-radius: 8px;
+  padding: 14px;
+  background: #fbfcfd;
+}
+
+.inline-prompt-editor button {
+  justify-self: start;
+}
+
 .progress {
   border-radius: 999px;
   padding: 6px 10px;
@@ -836,6 +989,29 @@ td span {
   color: #17416b;
   font-weight: 800;
   background: #e8f1fb;
+}
+
+.status-running,
+.status-success {
+  color: #14532d;
+  background: #dcfce7;
+}
+
+.status-paused {
+  color: #713f12;
+  background: #fef3c7;
+}
+
+.status-completed,
+.status-pending {
+  color: #334155;
+  background: #e2e8f0;
+}
+
+.status-failed,
+.status-error {
+  color: #7f1d1d;
+  background: #fee2e2;
 }
 
 .template-title {

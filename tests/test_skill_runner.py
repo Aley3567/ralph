@@ -142,6 +142,55 @@ def test_run_uses_prompt_edits_between_iterations(tmp_path, monkeypatch):
     assert second_result["prompt_used"] == "Run lint only."
 
 
+def test_run_exits_when_paused_then_resumes_from_next_iteration_with_updated_prompt(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("RALPH_HOME", str(tmp_path))
+    config_path = write_config(
+        tmp_path,
+        status="paused",
+        current_iteration=1,
+        max_iterations=3,
+        prompt="Run tests and summarize failures.",
+    )
+    prompts = []
+
+    paused_summary = run_config(
+        CONFIG_ID,
+        executor=lambda prompt, config: prompts.append(prompt) or "should not run",
+        run_id="550e8400-e29b-41d4-a716-446655440008",
+    )
+
+    resumed_config = read_json(config_path)
+    resumed_config["status"] = "running"
+    resumed_config["prompt"] = "Run lint only."
+    config_path.write_text(json.dumps(resumed_config), encoding="utf-8")
+
+    resumed_summary = run_config(
+        CONFIG_ID,
+        executor=lambda prompt, config: prompts.append(prompt) or "done",
+        run_id="550e8400-e29b-41d4-a716-446655440009",
+    )
+
+    final_config = read_json(config_path)
+
+    assert paused_summary == {
+        "run_id": "550e8400-e29b-41d4-a716-446655440008",
+        "status": "paused",
+        "iterations_run": 0,
+    }
+    assert resumed_summary["status"] == "completed"
+    assert prompts == ["Run lint only.", "Run lint only."]
+    assert final_config["current_iteration"] == 3
+    assert final_config["status"] == "completed"
+    assert (
+        tmp_path / "results" / "550e8400-e29b-41d4-a716-446655440009" / "2.json"
+    ).is_file()
+    assert (
+        tmp_path / "results" / "550e8400-e29b-41d4-a716-446655440009" / "3.json"
+    ).is_file()
+
+
 @pytest.mark.parametrize("external_status", ["paused", "completed"])
 def test_run_stops_when_config_is_paused_or_completed_externally(
     tmp_path, monkeypatch, external_status
