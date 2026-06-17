@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "test": "vitest run",
     "build": "vite build",
     "preview": "vite preview"
   },
@@ -14,7 +15,10 @@
     "vue": "^3.5.0"
   },
   "devDependencies": {
+    "@vue/test-utils": "^2.4.11",
+    "jsdom": "^29.1.1",
     "typescript": "^5.6.0",
+    "vitest": "^4.1.9",
     "vue-tsc": "^2.1.0"
   }
 }
