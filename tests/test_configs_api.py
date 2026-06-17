@@ -103,6 +103,57 @@ def test_get_config_returns_created_config(tmp_path, monkeypatch):
     assert response.json() == created
 
 
+def test_get_config_returns_helpful_404_when_json_file_is_missing(tmp_path, monkeypatch):
+    home = tmp_path / "ralph-home"
+    workdir = tmp_path / "project"
+    workdir.mkdir()
+    monkeypatch.setenv("RALPH_HOME", str(home))
+
+    app = create_app()
+    with TestClient(app) as client:
+        created = client.post(
+            "/api/configs",
+            json=valid_config_request(workdir),
+        ).json()
+        (home / "configs" / f"{created['id']}.json").unlink()
+
+        response = client.get(f"/api/configs/{created['id']}")
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == {
+        "code": "config_file_not_found",
+        "message": "Config file not found.",
+        "action": "Recreate the loop config or restore the missing JSON file.",
+    }
+
+
+def test_get_config_returns_helpful_error_when_json_file_is_malformed(tmp_path, monkeypatch):
+    home = tmp_path / "ralph-home"
+    workdir = tmp_path / "project"
+    workdir.mkdir()
+    monkeypatch.setenv("RALPH_HOME", str(home))
+
+    app = create_app()
+    with TestClient(app) as client:
+        created = client.post(
+            "/api/configs",
+            json=valid_config_request(workdir),
+        ).json()
+        (home / "configs" / f"{created['id']}.json").write_text(
+            "{not valid json",
+            encoding="utf-8",
+        )
+
+        response = client.get(f"/api/configs/{created['id']}")
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == {
+        "code": "config_file_malformed",
+        "message": "Config file is malformed.",
+        "action": "Fix the JSON syntax or recreate the loop config from the dashboard.",
+    }
+
+
 def test_update_config_syncs_sqlite_and_json_file(tmp_path, monkeypatch):
     home = tmp_path / "ralph-home"
     original_workdir = tmp_path / "project"

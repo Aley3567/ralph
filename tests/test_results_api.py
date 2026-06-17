@@ -1,4 +1,6 @@
 import json
+import sqlite3
+import logging
 
 from fastapi.testclient import TestClient
 
@@ -150,3 +152,45 @@ def test_get_config_results_filters_by_since_timestamp(tmp_path, monkeypatch):
 
     assert response.status_code == 200
     assert response.json() == [after]
+
+
+def test_get_config_results_reports_malformed_json_without_persisting_it(
+    tmp_path, monkeypatch, caplog
+):
+    home = tmp_path / "ralph-home"
+    workdir = tmp_path / "project"
+    workdir.mkdir()
+    monkeypatch.setenv("RALPH_HOME", str(home))
+    caplog.set_level(logging.WARNING)
+
+    app = create_app()
+    with TestClient(app) as client:
+        config = client.post("/api/configs", json=valid_config_request(workdir)).json()
+        result_dir = home / "results" / "550e8400-e29b-41d4-a716-446655440099"
+        result_dir.mkdir(parents=True)
+        (result_dir / "2.json").write_text("{not valid json", encoding="utf-8")
+
+        response = client.get(f"/api/configs/{config['id']}/results")
+
+    assert response.status_code == 200
+    assert response.json() == [
+        {
+            "run_id": "550e8400-e29b-41d4-a716-446655440099",
+            "config_id": config["id"],
+            "iteration": 2,
+            "prompt_used": "",
+            "result": "Parse error: result file is not valid JSON.",
+            "status": "error",
+            "started_at": "",
+            "completed_at": "",
+            "metadata": {
+                "parse_error": True,
+                "path": str(result_dir / "2.json"),
+            },
+        }
+    ]
+    assert "Skipping malformed result file" in caplog.text
+
+    with sqlite3.connect(home / "ralph.db") as connection:
+        rows = connection.execute("select result_json from results").fetchall()
+    assert rows == []

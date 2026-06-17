@@ -15,6 +15,9 @@ dependencies = [
     "uvicorn[standard]>=0.30.0",
 ]
 
+[project.scripts]
+ralph = "ralph.__main__:main"
+
 [project.optional-dependencies]
 dev = [
     "httpx>=0.27.0",
@@ -25,7 +28,7 @@ dev = [
 testpaths = ["tests"]
 
 [tool.setuptools.package-data]
-ralph = ["schemas/*.json", "preset_templates/*.json"]
+ralph = ["schemas/*.json", "preset_templates/*.json", "static/index.html", "static/assets/*"]
 
 [tool.setuptools.packages.find]
 include = ["ralph*"]
