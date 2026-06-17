@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ralph.local/schemas/result.schema.json",
+  "title": "Ralph loop result",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "run_id",
+    "config_id",
+    "iteration",
+    "prompt_used",
+    "result",
+    "status",
+    "started_at",
+    "completed_at",
+    "metadata"
+  ],
+  "properties": {
+    "run_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "config_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "iteration": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "prompt_used": {
+      "type": "string",
+      "minLength": 1
+    },
+    "result": {
+      "type": "string"
+    },
+    "status": {
+      "type": "string",
+      "enum": ["success", "error"]
+    },
+    "started_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "completed_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "metadata": {
+      "type": "object"
+    }
+  }
+}
