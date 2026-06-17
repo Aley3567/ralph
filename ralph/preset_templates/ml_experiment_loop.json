@@ -1,0 +1,11 @@
+{
+  "id": "preset-ml-experiment-loop",
+  "name": "ML Experiment Loop",
+  "description": "Run training, evaluate metrics, and suggest parameter changes for the next run.",
+  "prompt": "Run the configured ML training experiment, capture metrics, compare them to the previous run, and suggest one focused parameter change.",
+  "max_iterations": 5,
+  "termination_condition": "Stop when the target metric stops improving or the experiment budget is reached.",
+  "working_directory": null,
+  "is_template": true,
+  "is_preset": true
+}

@@ -1,0 +1,11 @@
+{
+  "id": "preset-code-quality-check",
+  "name": "Code Quality Check",
+  "description": "Run linting, tests, and security checks, then summarize actionable findings.",
+  "prompt": "Run the project's lint, test, and security checks. Summarize failures with file paths, commands run, and concrete fixes.",
+  "max_iterations": 3,
+  "termination_condition": "Stop after all checks pass or no actionable failures remain.",
+  "working_directory": null,
+  "is_template": true,
+  "is_preset": true
+}

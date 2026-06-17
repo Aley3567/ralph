@@ -50,6 +50,29 @@ def create_config(home: Path, db_path: Path, request: ConfigCreate) -> ConfigPay
     return payload
 
 
+def create_config_from_template(
+    home: Path, db_path: Path, template: ConfigPayload
+) -> ConfigPayload:
+    now = _utc_now()
+    payload: ConfigPayload = {
+        "id": str(uuid4()),
+        "name": template["name"],
+        "prompt": template["prompt"],
+        "max_iterations": template["max_iterations"],
+        "termination_condition": template.get("termination_condition"),
+        "working_directory": template["working_directory"],
+        "status": "pending",
+        "current_iteration": 0,
+        "template_id": template["id"],
+        "created_at": now,
+        "updated_at": now,
+    }
+    validate_config(payload)
+    _write_config_file(home, payload)
+    _insert_config(db_path, payload)
+    return payload
+
+
 def list_configs(db_path: Path) -> list[ConfigPayload]:
     with sqlite3.connect(db_path) as connection:
         rows = connection.execute(

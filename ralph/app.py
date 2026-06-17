@@ -6,6 +6,7 @@ from fastapi.responses import HTMLResponse
 from ralph.configs import (
     ConfigCreate,
     create_config,
+    create_config_from_template,
     delete_config,
     get_config,
     list_configs,
@@ -13,6 +14,17 @@ from ralph.configs import (
 )
 from ralph.database import initialize_database
 from ralph.home import initialize_ralph_home
+from ralph.template_service import (
+    PresetTemplateError,
+    TemplateUpdate,
+    clone_template,
+    delete_template,
+    get_template,
+    initialize_templates,
+    list_templates,
+    update_template,
+)
+from ralph.template_service import TemplateCreate, create_template_from_config
 
 
 INDEX_HTML = """<!doctype html>
@@ -77,6 +89,7 @@ def create_app() -> FastAPI:
         home = initialize_ralph_home()
         app.state.ralph_home = home
         app.state.ralph_db = initialize_database(home)
+        initialize_templates(home, app.state.ralph_db)
         yield
 
     app = FastAPI(title="Ralph", lifespan=lifespan)
@@ -92,6 +105,58 @@ def create_app() -> FastAPI:
     @app.get("/api/configs")
     async def list_loop_configs():
         return list_configs(app.state.ralph_db)
+
+    @app.get("/api/templates")
+    async def list_loop_templates():
+        return list_templates(app.state.ralph_db)
+
+    @app.post("/api/templates", status_code=201)
+    async def create_loop_template(request: TemplateCreate):
+        template = create_template_from_config(
+            app.state.ralph_home, app.state.ralph_db, request
+        )
+        if template is None:
+            raise HTTPException(status_code=404, detail="Config not found")
+        return template
+
+    @app.put("/api/templates/{template_id}")
+    async def update_loop_template(template_id: str, request: TemplateUpdate):
+        try:
+            template = update_template(
+                app.state.ralph_home, app.state.ralph_db, template_id, request
+            )
+        except PresetTemplateError:
+            raise HTTPException(status_code=403, detail="Preset templates are read-only")
+        if template is None:
+            raise HTTPException(status_code=404, detail="Template not found")
+        return template
+
+    @app.delete("/api/templates/{template_id}", status_code=204)
+    async def delete_loop_template(template_id: str):
+        try:
+            deleted = delete_template(
+                app.state.ralph_home, app.state.ralph_db, template_id
+            )
+        except PresetTemplateError:
+            raise HTTPException(status_code=403, detail="Preset templates are read-only")
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Template not found")
+
+    @app.post("/api/templates/{template_id}/clone", status_code=201)
+    async def clone_loop_template(template_id: str):
+        template = clone_template(app.state.ralph_home, app.state.ralph_db, template_id)
+        if template is None:
+            raise HTTPException(status_code=404, detail="Template not found")
+        return template
+
+    @app.post("/api/configs/from-template/{template_id}", status_code=201)
+    async def create_loop_config_from_template(template_id: str):
+        template = get_template(app.state.ralph_db, template_id)
+        if template is None:
+            raise HTTPException(status_code=404, detail="Template not found")
+        return create_config_from_template(
+            app.state.ralph_home, app.state.ralph_db, template
+        )
 
     @app.get("/api/configs/{config_id}")
     async def get_loop_config(config_id: str):
